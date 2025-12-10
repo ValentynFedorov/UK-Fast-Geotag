@@ -1,0 +1,16 @@
+
+__pycache__/
+*.pyc
+.venv/
+.env
+
+training/
+corpus/
+packages/
+
+assets/katotth.xlsx
+assets/event_info_*.csv
+assets/control_latest_2025.csv
+assets/viina_events.csv
+
+.idea/

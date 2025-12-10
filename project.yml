@@ -1,0 +1,136 @@
+title: "UK Fast Geotag: Production-Grade Ukrainian NER"
+description: "High-performance hybrid NER combining EntityRuler, ukr-RoBERTa, and custom postprocessing"
+version: "2.0.0"
+
+vars:
+  config: "configs/config.cfg"
+  lang: "uk"
+  train: "corpus/train.spacy"
+  dev: "corpus/dev.spacy"
+  model_name: "uk_fast_geotag"
+  version: "2.0.0"
+  gpu_id: -1
+
+directories:
+  - "assets"
+  - "corpus"
+  - "training"
+  - "packages"
+  - "scripts"
+  - "configs"
+
+assets:
+  - dest: "assets/katotth.xlsx"
+    description: "Офіційний кодифікатор адмінодиниць України (КАТОТТ)"
+    url: "https://mindev.gov.ua/storage/app/sites/1/2024/KATOTTH_20122024.xlsx"
+
+  - dest: "assets/viina_events.csv"
+    description: "VIINA датасет подій з розміткою локацій"
+    url: "https://raw.githubusercontent.com/zhukovyuri/VIINA/main/Data/viina_fatalities_latest.csv"
+
+workflows:
+  all:
+    - "install"
+    - "download"
+    - "preprocess"
+    - "train"
+    - "evaluate"
+    - "package"
+
+commands:
+  - name: "install"
+    help: "Встановлення залежностей"
+    script:
+      - "pip install -r requirements.txt"
+      - "python -m spacy download uk_core_news_sm"
+
+  - name: "download"
+    help: "Завантаження кодифікатора та датасетів"
+    script:
+      - "python scripts/codifier_parser.py --download"
+    deps:
+      - "scripts/codifier_parser.py"
+    outputs:
+      - "assets/katotth.xlsx"
+      - "assets/patterns.jsonl"
+
+  - name: "preprocess"
+    help: "Конвертація датасетів у формат spaCy"
+    script:
+      - "python scripts/codifier_parser.py"
+      - "python scripts/data_converter.py"
+    deps:
+      - "scripts/codifier_parser.py"
+      - "scripts/data_converter.py"
+      - "assets/katotth.xlsx"
+    outputs:
+      - "assets/patterns.jsonl"
+      - "corpus/train.spacy"
+      - "corpus/dev.spacy"
+
+  - name: "train"
+    help: "Навчання гібридної NER моделі"
+    script:
+      - >-
+        python -m spacy train 
+        ${vars.config} 
+        --output training/ 
+        --paths.train ${vars.train} 
+        --paths.dev ${vars.dev}
+        --gpu-id ${vars.gpu_id}
+        --code scripts/components.py
+    deps:
+      - "${vars.config}"
+      - "${vars.train}"
+      - "${vars.dev}"
+      - "scripts/components.py"
+    outputs:
+      - "training/model-best"
+      - "training/model-last"
+
+  - name: "evaluate"
+    help: "Оцінка якості навченої моделі"
+    script:
+      - >-
+        python -m spacy evaluate 
+        training/model-best 
+        ${vars.dev}
+        --gpu-id ${vars.gpu_id}
+        --output training/metrics.json
+    deps:
+      - "training/model-best"
+      - "${vars.dev}"
+    outputs:
+      - "training/metrics.json"
+
+  - name: "package"
+    help: "Пакування моделі для розповсюдження"
+    script:
+      - >-
+        python -m spacy package 
+        training/model-best 
+        packages 
+        --name ${vars.model_name} 
+        --version ${vars.version}
+        --code scripts/components.py
+        --force
+    deps:
+      - "training/model-best"
+      - "scripts/components.py"
+    outputs:
+      - "packages/${vars.model_name}-${vars.version}"
+
+  - name: "clean"
+    help: "Очищення згенерованих файлів"
+    script:
+      - "rm -rf training/*"
+      - "rm -rf packages/*"
+      - "rm -rf corpus/*.spacy"
+
+  - name: "test"
+    help: "Швидкий тест моделі на прикладах"
+    script:
+      - "python scripts/test_model.py"
+    deps:
+      - "training/model-best"
+      - "scripts/test_model.py"
